@@ -117,6 +117,12 @@ module ChunkyPNG
       # @param [ChunkyPNG::Palette] decoding_palette The palette to use to decode colors.
       # @return (see ChunkyPNG::Canvas::PNGDecoding#decode_png_pixelstream)
       def decode_png_without_interlacing(stream, width, height, color_mode, depth, decoding_palette)
+        # The 8-bit truecolor pixel decoder unpacks 4-byte RGBA integers, so a
+        # spare byte is appended to make sure the final RGB triple can be read.
+        # This must only be done once for the full stream: for Adam7 images the
+        # stream holds several passes at different offsets, so appending a byte
+        # for every pass would shift the data of all subsequent passes.
+        stream << ChunkyPNG::EXTRA_BYTE if color_mode == ChunkyPNG::COLOR_TRUECOLOR
         decode_png_image_pass(stream, width, height, color_mode, depth, 0, decoding_palette)
       end
 
@@ -130,6 +136,10 @@ module ChunkyPNG
       # @param [ChunkyPNG::Palette] decoding_palette The palette to use to decode colors.
       # @return (see ChunkyPNG::Canvas::PNGDecoding#decode_png_pixelstream)
       def decode_png_with_adam7_interlacing(stream, width, height, color_mode, depth, decoding_palette)
+        # See decode_png_without_interlacing: the spare byte is appended once
+        # for the complete, concatenated Adam7 stream rather than per pass.
+        stream << ChunkyPNG::EXTRA_BYTE if color_mode == ChunkyPNG::COLOR_TRUECOLOR
+
         canvas = new(width, height)
         start_pos = 0
         for pass in 0...7
@@ -384,7 +394,6 @@ module ChunkyPNG
         pixels = []
         if width > 0 && height > 0
 
-          stream << ChunkyPNG::EXTRA_BYTE if color_mode == ChunkyPNG::COLOR_TRUECOLOR
           pixel_decoder = decode_png_pixels_from_scanline_method(color_mode, depth)
           line_length   = ChunkyPNG::Color.scanline_bytesize(color_mode, depth, width)
           pixel_size    = ChunkyPNG::Color.pixel_bytesize(color_mode, depth)

@@ -7,6 +7,13 @@ The file documents the changes to this library over the different versions.
 
 === Unreleased changes
 
+- Fix Adam7 interlaced encoding and decoding for narrow (Nx1) and tall (1xN)
+  images and other sizes with empty passes. The encoder no longer writes stray
+  filter bytes for passes with a zero width or height, and the decoder appends
+  the spare byte needed for 8-bit truecolor unpacking only once for the whole
+  pixelstream instead of once per pass, which previously shifted every pass
+  after the first one and corrupted filter recovery at pass boundaries.
+
 === 1.4.0 - 2020-12-28
 
 - Add compatibility for Ruby 3.0. 

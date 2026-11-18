@@ -204,6 +204,10 @@ module ChunkyPNG
       # @param [Integer] bit_depth The bit depth of the image.
       # @param [Integer] filtering The filtering method to use.
       def encode_png_image_pass_to_stream(stream, color_mode, bit_depth, filtering)
+        # Empty Adam7 passes (width or height of zero) do not contribute any
+        # data to the pixelstream, as required by the PNG specification.
+        return if width == 0 || height == 0
+
         start_pos  = stream.bytesize
         pixel_size = Color.pixel_bytesize(color_mode)
         line_width = Color.scanline_bytesize(color_mode, bit_depth, width)

@@ -65,6 +65,32 @@ describe ChunkyPNG::Canvas::PNGEncoding do
       expect(ChunkyPNG::Canvas.from_datastream(ds)).to eql input_canvas
     end
 
+    [[1, 1], [1, 7], [7, 1], [1, 13], [13, 1], [3, 5], [5, 3]].each do |(width, height)|
+      it "should encode and decode an interlaced #{width}x#{height} image without bytes for empty passes" do
+        pixels = (0...(width * height)).map do |i|
+          x = i % width
+          y = i / width
+          ChunkyPNG::Color.rgba((x * 30 + 1) & 0xff, (y * 20 + 2) & 0xff, (x + y + 3) & 0xff, 255)
+        end
+        canvas = ChunkyPNG::Canvas.new(width, height, pixels)
+        blob = canvas.to_blob(
+          color_mode: ChunkyPNG::COLOR_TRUECOLOR_ALPHA,
+          interlace: true,
+          filtering: ChunkyPNG::FILTER_PAETH
+        )
+
+        expect(ChunkyPNG::Canvas.from_blob(blob).pixels).to eql canvas.pixels
+
+        # The encoded pixelstream must contain exactly the bytes of the
+        # non-empty passes and nothing for the empty ones, per the PNG spec.
+        stream = ChunkyPNG::Datastream.from_blob(blob).imagedata
+        expected_bytesize = canvas.class.adam7_pass_sizes(width, height).sum do |pass_width, pass_height|
+          ChunkyPNG::Color.pass_bytesize(ChunkyPNG::COLOR_TRUECOLOR_ALPHA, 8, pass_width, pass_height)
+        end
+        expect(stream.bytesize).to eql expected_bytesize
+      end
+    end
+
     it "should save an image using the normal routine correctly" do
       canvas = reference_canvas("operations")
       expect(Zlib::Deflate).to receive(:deflate).with(anything, Zlib::DEFAULT_COMPRESSION).and_return("")

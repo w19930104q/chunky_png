@@ -53,6 +53,52 @@ describe ChunkyPNG::Canvas::PNGDecoding do
     end
   end
 
+  describe "Adam7 interlaced decoding of narrow and tall images" do
+    # The spare byte used while unpacking 8-bit truecolor scanlines must be
+    # appended once for the whole concatenated stream. Appending it per pass
+    # shifted every pass after the first one and made the filter recovery read
+    # the previous line across pass boundaries.
+    narrow_sizes = [[1, 1], [1, 2], [2, 1], [1, 7], [7, 1], [1, 13], [13, 1], [3, 5], [5, 3]]
+    narrow_sizes.each do |(width, height)|
+      [ChunkyPNG::COLOR_TRUECOLOR, ChunkyPNG::COLOR_TRUECOLOR_ALPHA].each do |color_mode|
+        it "decodes an interlaced #{width}x#{height} #{color_mode} image identical to the non-interlaced version" do
+          pixels = (0...(width * height)).map do |i|
+            x = i % width
+            y = i / width
+            if color_mode == ChunkyPNG::COLOR_TRUECOLOR
+              ChunkyPNG::Color.rgb(
+                (x * 40 + 5) & 0xff, (y * 30 + 6) & 0xff, (x + y + 7) & 0xff
+              )
+            else
+              ChunkyPNG::Color.rgba(
+                (x * 40 + 5) & 0xff, (y * 30 + 6) & 0xff, (x + y + 7) & 0xff,
+                255 - (i * 13) % 256
+              )
+            end
+          end
+          canvas = ChunkyPNG::Canvas.new(width, height, pixels)
+
+          non_interlaced = ChunkyPNG::Canvas.from_blob(
+            canvas.to_blob(
+              color_mode: color_mode,
+              interlace: ChunkyPNG::INTERLACING_NONE,
+              filtering: ChunkyPNG::FILTER_PAETH
+            )
+          )
+          interlaced = ChunkyPNG::Canvas.from_blob(
+            canvas.to_blob(
+              color_mode: color_mode,
+              interlace: ChunkyPNG::INTERLACING_ADAM7,
+              filtering: ChunkyPNG::FILTER_PAETH
+            )
+          )
+
+          expect(interlaced.pixels).to eql non_interlaced.pixels
+        end
+      end
+    end
+  end
+
   describe "#decode_png_extract_4bit_value" do
     it "should extract the high bits successfully" do
       expect(decode_png_extract_4bit_value("10010110".to_i(2), 0)).to eql "1001".to_i(2)
