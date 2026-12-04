@@ -21,9 +21,12 @@ module ChunkyPNG
     #   which they appeared in the palette chunk, so that this array can be
     #   used for decoding.
     def initialize(enum, decoding_map = nil)
-      super(enum.sort.freeze)
-      @decoding_map = decoding_map if decoding_map
-      @encoding_map = {}
+      colors = enum.sort.freeze
+      super(colors)
+      @decoding_map = decoding_map.dup.freeze if decoding_map
+      @encoding_map = colors.each_with_index.each_with_object({}) { |(color, index), map|
+        map[color] = index
+      }.freeze
       freeze
     end
 
@@ -127,15 +130,15 @@ module ChunkyPNG
       !@decoding_map.nil?
     end
 
-    # Checks whether this palette is suitable for encoding an image from to
+    # Checks whether this palette is suitable for encoding an image to a
     # datastream.
     #
     # This requires that the position of the color in the future palette chunk
     # is known, which is stored as a hash in the +@encoding_map+ instance
     # variable.
     #
-    # @return [true, false] True if a encoding map was built when this palette
-    #   was loaded.
+    # @return [true, false] True if the palette contains colors that can be
+    #   encoded.
     def can_encode?
       !@encoding_map.empty?
     end
@@ -172,17 +175,14 @@ module ChunkyPNG
     # g, and b channels of all colors.
     #
     # @note A PLTE chunk should only be included if the image is encoded using
-    #   index colors. After this chunk has been built, the palette becomes
-    #   suitable for encoding an image.
+    #   index colors.
     #
     # @return [ChunkyPNG::Chunk::Palette] The PLTE chunk.
     # @see ChunkyPNG::Palette#can_encode?
     def to_plte_chunk
-      @encoding_map.clear
       colors = []
 
-      each_with_index do |color, index|
-        @encoding_map[color] = index
+      each do |color|
         colors += ChunkyPNG::Color.to_truecolor_bytes(color)
       end
 
