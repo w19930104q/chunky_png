@@ -71,6 +71,11 @@ module ChunkyPNG
         attributes.each { |k, v| send("#{k}=", v) }
       end
 
+      def initialize_copy(other)
+        super
+        @type = other.type.dup
+      end
+
       # Writes the chunk to the IO stream, using the provided content.
       # The checksum will be calculated and appended to the stream.
       # @param io [IO] The IO stream to write to.
@@ -107,6 +112,11 @@ module ChunkyPNG
       # @return [ChunkyPNG::Chunk::Generic] The new chunk instance.
       def self.read(type, content)
         new(type, content)
+      end
+
+      def initialize_copy(other)
+        super
+        @content = other.content.dup
       end
     end
 
@@ -312,6 +322,12 @@ module ChunkyPNG
         new(keyword, value)
       end
 
+      def initialize_copy(other)
+        super
+        @keyword = other.keyword.dup
+        @value = other.value.dup
+      end
+
       # Creates the content to write to the stream, by concatenating the
       # keyword with the value, joined by a null character.
       #
@@ -340,6 +356,12 @@ module ChunkyPNG
         keyword, compression, value = content.unpack("Z*Ca*")
         raise ChunkyPNG::NotSupported, "Compression method #{compression.inspect} not supported!" unless compression == ChunkyPNG::COMPRESSION_DEFAULT
         new(keyword, Zlib::Inflate.inflate(value))
+      end
+
+      def initialize_copy(other)
+        super
+        @keyword = other.keyword.dup
+        @value = other.value.dup
       end
 
       # Creates the content to write to the stream, by concatenating the
@@ -438,6 +460,14 @@ module ChunkyPNG
         raise ChunkyPNG::InvalidUTF8, "Invalid unicode encountered in iTXt chunk" unless translated_keyword.valid_encoding?
 
         new(keyword, text, language_tag, translated_keyword, compressed, compression)
+      end
+
+      def initialize_copy(other)
+        super
+        @keyword = other.keyword.dup
+        @text = other.text.dup
+        @language_tag = other.language_tag.dup
+        @translated_keyword = other.translated_keyword.dup
       end
 
       # Assembles the content to write to the stream for this chunk.

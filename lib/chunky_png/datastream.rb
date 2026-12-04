@@ -41,10 +41,15 @@ module ChunkyPNG
     # @return [ChunkyPNG::Chunk::Header]
     attr_accessor :end_chunk
 
+    # The chunk types in the order in which they were read from the datastream.
+    # @return [Array<String>]
+    attr_accessor :chunk_order
+
     # Initializes a new Datastream instance.
     def initialize
       @other_chunks = []
       @data_chunks  = []
+      @chunk_order  = []
     end
 
     ##############################################################################
@@ -80,6 +85,7 @@ module ChunkyPNG
         ds = new
         while ds.end_chunk.nil?
           chunk = ChunkyPNG::Chunk.read(io)
+          ds.chunk_order << chunk.type
           case chunk
             when ChunkyPNG::Chunk::Header       then ds.header_chunk = chunk
             when ChunkyPNG::Chunk::Palette      then ds.palette_chunk = chunk
@@ -122,13 +128,35 @@ module ChunkyPNG
     # @yieldparam [ChunkyPNG::Chunk::Base] chunk A chunk in this datastream.
     # @see ChunkyPNG::Datastream#chunks
     def each_chunk
-      yield(header_chunk)
-      other_chunks.each { |chunk| yield(chunk) }
-      yield(palette_chunk)      if palette_chunk
-      yield(transparency_chunk) if transparency_chunk
-      yield(physical_chunk)     if physical_chunk
-      data_chunks.each { |chunk| yield(chunk) }
-      yield(end_chunk)
+      return yield_legacy_chunks { |chunk| yield(chunk) } if chunk_order.empty?
+
+      data_chunk_index = 0
+      other_chunk_indexes = Hash.new(0)
+      other_chunks_by_type = (other_chunks || []).group_by(&:type)
+
+      chunk_order.each do |type|
+        case type
+          when "IHDR" then yield(header_chunk) if header_chunk
+          when "PLTE" then yield(palette_chunk) if palette_chunk
+          when "tRNS" then yield(transparency_chunk) if transparency_chunk
+          when "pHYs" then yield(physical_chunk) if physical_chunk
+          when "IDAT"
+            if data_chunk_index.zero?
+              (data_chunks || []).each { |chunk| yield(chunk) }
+            end
+            data_chunk_index += 1
+          when "IEND"
+            yield_new_other_chunks(other_chunks || [], other_chunks_by_type, other_chunk_indexes) { |chunk| yield(chunk) }
+            yield(end_chunk) if end_chunk
+          else
+            chunks_of_type = other_chunks_by_type[type]
+            chunk = chunks_of_type[other_chunk_indexes[type]] if chunks_of_type
+            other_chunk_indexes[type] += 1
+            yield(chunk) if chunk
+        end
+      end
+
+      yield_new_other_chunks(other_chunks || [], other_chunks_by_type, other_chunk_indexes) { |chunk| yield(chunk) }
     end
 
     # Returns an enumerator instance for this datastream's chunks.
@@ -152,6 +180,20 @@ module ChunkyPNG
     # @return [String] The uncompressed image data for this datastream
     def imagedata
       ChunkyPNG::Chunk::ImageData.combine_chunks(data_chunks)
+    end
+
+    # Initializes a copy with independent chunk arrays so metadata can be
+    # changed without mutating the datastream that was read from disk.
+    def initialize_copy(other)
+      super
+      @header_chunk       = other.header_chunk ? other.header_chunk.dup : nil
+      @palette_chunk      = other.palette_chunk ? other.palette_chunk.dup : nil
+      @transparency_chunk = other.transparency_chunk ? other.transparency_chunk.dup : nil
+      @physical_chunk     = other.physical_chunk ? other.physical_chunk.dup : nil
+      @end_chunk          = other.end_chunk ? other.end_chunk.dup : nil
+      @other_chunks       = other.other_chunks ? other.other_chunks.map(&:dup) : []
+      @data_chunks        = other.data_chunks ? other.data_chunks.map(&:dup) : []
+      @chunk_order        = other.chunk_order ? other.chunk_order.dup : []
     end
 
     ##################################################################################
@@ -182,5 +224,28 @@ module ChunkyPNG
 
     alias to_string to_blob
     alias to_s to_blob
+
+    private
+
+    def yield_legacy_chunks
+      yield(header_chunk)
+      other_chunks.each { |chunk| yield(chunk) }
+      yield(palette_chunk)      if palette_chunk
+      yield(transparency_chunk) if transparency_chunk
+      yield(physical_chunk)     if physical_chunk
+      data_chunks.each { |chunk| yield(chunk) }
+      yield(end_chunk)
+    end
+
+    def yield_new_other_chunks(other_chunks, other_chunks_by_type, other_chunk_indexes)
+      other_chunks.each do |chunk|
+        chunks_of_type = other_chunks_by_type[chunk.type]
+        index = other_chunk_indexes[chunk.type]
+        next unless index < chunks_of_type.length && chunks_of_type[index].equal?(chunk)
+
+        other_chunk_indexes[chunk.type] += 1
+        yield(chunk)
+      end
+    end
   end
 end

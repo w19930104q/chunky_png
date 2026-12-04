@@ -13,6 +13,12 @@ module ChunkyPNG
     # @return [Hash] The hash of metadata fields for this PNG image.
     attr_accessor :metadata
 
+    # @return [ChunkyPNG::Datastream, nil] The datastream from which this image was decoded.
+    attr_accessor :source_datastream
+
+    # @return [Array<Integer>, nil] The pixels contained in the source datastream.
+    attr_accessor :source_pixels
+
     # Initializes a new ChunkyPNG::Image instance.
     # @param [Integer] width The width of the new image.
     # @param [Integer] height The height of the new image.
@@ -30,6 +36,8 @@ module ChunkyPNG
     def initialize_copy(other)
       super(other)
       @metadata = other.metadata
+      @source_datastream = other.source_datastream ? other.source_datastream.dup : nil
+      @source_pixels = other.source_pixels ? other.source_pixels.dup : nil
     end
 
     # Returns the metadata for this image as PNG chunks.
@@ -59,8 +67,14 @@ module ChunkyPNG
     # @see ChunkyPNG::Canvas::PNGEncoding#to_datastream
     # @see #metadata_chunks
     def to_datastream(constraints = {})
-      ds = super(constraints)
-      ds.other_chunks += metadata_chunks
+      if source_datastream && source_pixels && constraints.empty? && pixels == source_pixels
+        ds = source_datastream.dup
+      else
+        ds = super(constraints)
+        preserve_ancillary_chunks(ds)
+      end
+
+      synchronize_metadata_chunks(ds)
       ds
     end
 
@@ -73,7 +87,56 @@ module ChunkyPNG
     def self.from_datastream(ds)
       image = super(ds)
       image.metadata = ds.metadata
+      image.source_datastream = ds.dup
+      image.source_pixels = image.pixels.dup
       image
+    end
+
+    private
+
+    def preserve_ancillary_chunks(ds)
+      return unless source_datastream
+
+      ds.other_chunks = source_datastream.other_chunks.map(&:dup)
+      ds.physical_chunk = source_datastream.physical_chunk ? source_datastream.physical_chunk.dup : nil
+      ds.chunk_order = source_datastream.chunk_order.dup
+      insert_ordered_chunk(ds, "PLTE", "IDAT")
+      insert_ordered_chunk(ds, "tRNS", "IDAT")
+    end
+
+    def synchronize_metadata_chunks(ds)
+      text_chunks = ds.other_chunks.select do |chunk|
+        chunk.is_a?(ChunkyPNG::Chunk::Text) || chunk.is_a?(ChunkyPNG::Chunk::CompressedText)
+      end
+      text_chunks.each do |chunk|
+        if metadata.key?(chunk.keyword)
+          chunk.value = metadata[chunk.keyword]
+        else
+          ds.other_chunks.delete(chunk)
+        end
+      end
+
+      existing_keywords = text_chunks.map(&:keyword)
+      metadata.each do |keyword, value|
+        next if existing_keywords.include?(keyword)
+
+        text_chunk = if value.length >= METADATA_COMPRESSION_TRESHOLD
+          ChunkyPNG::Chunk::CompressedText.new(keyword, value)
+        else
+          ChunkyPNG::Chunk::Text.new(keyword, value)
+        end
+        insert_position = ds.other_chunks.index { |chunk| chunk.type == "IDAT" } || ds.other_chunks.length
+        ds.other_chunks.insert(insert_position, text_chunk)
+        insert_ordered_chunk(ds, text_chunk.type, "IDAT")
+      end
+    end
+
+    def insert_ordered_chunk(ds, type, before_type)
+      return if ds.chunk_order.empty?
+      return if ds.chunk_order.include?(type)
+
+      insert_position = ds.chunk_order.index(before_type) || ds.chunk_order.length
+      ds.chunk_order.insert(insert_position, type)
     end
   end
 end
