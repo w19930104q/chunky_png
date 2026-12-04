@@ -14,6 +14,20 @@ describe ChunkyPNG::Canvas::Resampling do
       expect(canvas.resample_nearest_neighbor(4, 4)).to eql ChunkyPNG::Canvas.new(4, 4, [1, 1, 2, 2, 1, 1, 2, 2, 3, 3, 4, 4, 3, 3, 4, 4])
     end
 
+    it "preserves complete RGBA pixels for integer scaling" do
+      transparent = ChunkyPNG::Color.rgba(0, 255, 255, 0)
+      opaque = ChunkyPNG::Color.rgba(255, 0, 0, 255)
+      canvas = ChunkyPNG::Canvas.new(1, 1, [opaque])
+
+      scaled = canvas.resample_nearest_neighbor(2, 2)
+      expect(scaled.pixels).to eql [opaque, opaque, opaque, opaque]
+
+      transparent_canvas = ChunkyPNG::Canvas.new(2, 2, [
+        opaque, transparent, transparent, transparent
+      ])
+      expect(transparent_canvas.resample_nearest_neighbor(1, 1).pixels.first).to eql transparent
+    end
+
     it "should upscale both axis of the image" do
       expect(subject.resample_nearest_neighbor(45, 45)).to eql reference_canvas("clock_nn_xup_yup")
     end
@@ -64,6 +78,50 @@ describe ChunkyPNG::Canvas::Resampling do
     it "should downscale from 2x2 to 1x1 correctly" do
       canvas = ChunkyPNG::Canvas.new(2, 2, [1, 2, 3, 4])
       expect(canvas.resample_bilinear(1, 1)).to eql ChunkyPNG::Canvas.new(1, 1, [2])
+    end
+
+    it "ignores RGB values from transparent pixels when resampling" do
+      transparent = ChunkyPNG::Color.rgba(0, 255, 255, 0)
+      opaque = ChunkyPNG::Color.rgba(255, 0, 0, 255)
+      canvas = ChunkyPNG::Canvas.new(2, 2, [opaque, transparent, transparent, transparent])
+
+      resampled = canvas.resample_bilinear(1, 1)
+
+      expect(resampled.pixels.first).to eql ChunkyPNG::Color.rgba(255, 0, 0, 63)
+    end
+
+    it "normalizes visible colors by alpha coverage" do
+      canvas = ChunkyPNG::Canvas.new(1, 3, [
+        ChunkyPNG::Color.rgba(255, 0, 0, 255),
+        ChunkyPNG::Color.rgba(0, 255, 255, 0),
+        ChunkyPNG::Color.rgba(0, 255, 0, 255)
+      ])
+
+      expect(canvas.resample_bilinear(1, 2).pixels).to eql [
+        ChunkyPNG::Color.rgba(255, 0, 0, 191),
+        ChunkyPNG::Color.rgba(0, 255, 0, 191)
+      ]
+    end
+
+    it "returns transparent black when all sampled pixels are transparent" do
+      canvas = ChunkyPNG::Canvas.new(1, 1, [ChunkyPNG::Color.rgba(0, 255, 255, 0)])
+
+      expect(canvas.resample_bilinear(2, 2).pixels.uniq).to eql [
+        ChunkyPNG::Color.rgba(0, 0, 0, 0)
+      ]
+    end
+
+    it "keeps RGB interpolation unchanged for fully opaque pixels" do
+      canvas = ChunkyPNG::Canvas.new(2, 2, [
+        ChunkyPNG::Color.rgb(0, 0, 0),
+        ChunkyPNG::Color.rgb(100, 100, 100),
+        ChunkyPNG::Color.rgb(200, 200, 200),
+        ChunkyPNG::Color.rgb(255, 255, 255)
+      ])
+
+      expect(canvas.resample_bilinear(1, 1)).to eql ChunkyPNG::Canvas.new(1, 1, [
+        ChunkyPNG::Color.rgb(139, 139, 139)
+      ])
     end
 
     it "should upscale from 2x2 to 4x4 correctly" do

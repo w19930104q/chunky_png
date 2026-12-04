@@ -92,6 +92,10 @@ module ChunkyPNG
       end
 
       # Resamples the canvas with bilinear interpolation.
+      #
+      # Transparent pixels do not contribute their RGB values. Color channels
+      # are normalized by alpha coverage, while the alpha channel is still
+      # interpolated spatially.
       # @param [Integer] new_width The width of the resampled canvas.
       # @param [Integer] new_height The height of the resampled canvas.
       # @return [ChunkyPNG::Canvas] A new canvas instance with the resampled pixels.
@@ -118,13 +122,8 @@ module ChunkyPNG
             pixel_12 = get_pixel(x1, y2)
             pixel_22 = get_pixel(x2, y2)
 
-            # Interpolate by Row
-            pixel_top = ChunkyPNG::Color.interpolate_quick(pixel_21, pixel_11, x_residue)
-            pixel_bot = ChunkyPNG::Color.interpolate_quick(pixel_22, pixel_12, x_residue)
-
-            # Interpolate by Column
-
-            pixels[i] = ChunkyPNG::Color.interpolate_quick(pixel_bot, pixel_top, y_residue)
+            pixels[i] = bilinear_pixel(pixel_11, pixel_21, pixel_12, pixel_22,
+              x_residue, y_residue)
             i += 1
           end
         end
@@ -137,6 +136,48 @@ module ChunkyPNG
 
       alias resample resample_nearest_neighbor
       alias resize resample
+
+      private
+
+      # Interpolates one bilinear pixel without letting the color channels of
+      # transparent pixels contribute to the result. Color values are weighted
+      # by both their interpolation position and their alpha coverage, while
+      # the alpha channel keeps its normal spatial interpolation.
+      def bilinear_pixel(pixel_11, pixel_21, pixel_12, pixel_22, x_residue, y_residue)
+        pixels = [pixel_11, pixel_21, pixel_12, pixel_22]
+        if pixels.all? { |pixel| ChunkyPNG::Color.opaque?(pixel) }
+          pixel_top = ChunkyPNG::Color.interpolate_quick(pixel_21, pixel_11, x_residue)
+          pixel_bot = ChunkyPNG::Color.interpolate_quick(pixel_22, pixel_12, x_residue)
+          return ChunkyPNG::Color.interpolate_quick(pixel_bot, pixel_top, y_residue)
+        end
+
+        x_weights = [255 - x_residue, x_residue]
+        y_weights = [255 - y_residue, y_residue]
+        weights = [
+          y_weights[0] * x_weights[0] * ChunkyPNG::Color.a(pixel_11),
+          y_weights[0] * x_weights[1] * ChunkyPNG::Color.a(pixel_21),
+          y_weights[1] * x_weights[0] * ChunkyPNG::Color.a(pixel_12),
+          y_weights[1] * x_weights[1] * ChunkyPNG::Color.a(pixel_22)
+        ]
+        total_weight = weights.inject(0, :+)
+
+        return ChunkyPNG::Color.rgba(0, 0, 0, 0) if total_weight == 0
+
+        new_r, new_g, new_b = [:r, :g, :b].map do |component|
+          sum = pixels.each_with_index.inject(0) do |result, (pixel, index)|
+            result + weights[index] * ChunkyPNG::Color.public_send(component, pixel)
+          end
+          (sum + total_weight / 2) / total_weight
+        end
+
+        pixel_top = ChunkyPNG::Color.interpolate_quick(pixel_21, pixel_11, x_residue)
+        pixel_bot = ChunkyPNG::Color.interpolate_quick(pixel_22, pixel_12, x_residue)
+        new_a = ChunkyPNG::Color.a(
+          ChunkyPNG::Color.interpolate_quick(pixel_bot, pixel_top, y_residue)
+        )
+
+        ChunkyPNG::Color.rgba(new_r, new_g, new_b, new_a)
+      end
     end
   end
 end

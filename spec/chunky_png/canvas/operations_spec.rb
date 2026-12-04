@@ -175,6 +175,27 @@ end
 describe ChunkyPNG::Canvas::Operations do
   subject { ChunkyPNG::Canvas.new(2, 3, [1, 2, 3, 4, 5, 6]) }
 
+  it "moves complete RGBA pixels through direction sequences" do
+    transparent = ChunkyPNG::Color.rgba(0, 255, 255, 0)
+    opaque = ChunkyPNG::Color.rgba(255, 0, 0, 255)
+    canvas = ChunkyPNG::Canvas.new(2, 2, [opaque, transparent, transparent, transparent])
+    original_pixels = canvas.pixels
+
+    vertical_flip = [transparent, opaque, transparent, transparent]
+    horizontal_flip = [transparent, transparent, opaque, transparent]
+    rotated = [transparent, transparent, transparent, opaque]
+
+    expect(canvas.flip_vertically.pixels).to eql vertical_flip
+    expect(canvas.flip_horizontally.pixels).to eql horizontal_flip
+    expect(canvas.rotate_180.pixels).to eql rotated
+    expect(canvas.flip_vertically.flip_horizontally.pixels).to eql rotated
+    expect(canvas.pixels).to eql original_pixels
+
+    in_place = canvas.dup
+    expect(in_place.flip_vertically!).to equal(in_place)
+    expect(in_place.pixels).to eql vertical_flip
+  end
+
   describe "#flip_horizontally!" do
     it "should flip the pixels horizontally in place" do
       subject.flip_horizontally!
