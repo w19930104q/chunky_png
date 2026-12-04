@@ -30,10 +30,20 @@ module ChunkyPNG
     # @see https://www.w3.org/TR/PNG/ The W3C PNG format specification
     module PNGDecoding
       # Decodes a Canvas from a PNG encoded string.
+      #
+      # For an Adam7 interlaced PNG, an optional block is called after every
+      # complete pass with the pass number, an independent full-size snapshot
+      # canvas, and the pass's coverage metadata. The returned canvas is always
+      # the fully decoded image.
+      #
       # @param [String] str The string to read from.
+      # @yield [pass, snapshot, coverage] Called after each complete Adam7 pass.
+      # @yieldparam pass [Integer] The zero-based Adam7 pass number (0..6).
+      # @yieldparam snapshot [ChunkyPNG::Canvas] A consistent snapshot after merging the pass.
+      # @yieldparam coverage [Hash] The lattice coverage of the completed pass.
       # @return [ChunkyPNG::Canvas] The canvas decoded from the PNG encoded string.
-      def from_blob(str)
-        from_datastream(ChunkyPNG::Datastream.from_blob(str))
+      def from_blob(str, &preview_block)
+        from_datastream(ChunkyPNG::Datastream.from_blob(str), &preview_block)
       end
 
       alias from_string from_blob
@@ -41,15 +51,15 @@ module ChunkyPNG
       # Decodes a Canvas from a PNG encoded file.
       # @param [String] filename The file to read from.
       # @return [ChunkyPNG::Canvas] The canvas decoded from the PNG file.
-      def from_file(filename)
-        from_datastream(ChunkyPNG::Datastream.from_file(filename))
+      def from_file(filename, &preview_block)
+        from_datastream(ChunkyPNG::Datastream.from_file(filename), &preview_block)
       end
 
       # Decodes a Canvas from a PNG encoded stream.
       # @param [IO, #read] io The stream to read from.
       # @return [ChunkyPNG::Canvas] The canvas decoded from the PNG stream.
-      def from_io(io)
-        from_datastream(ChunkyPNG::Datastream.from_io(io))
+      def from_io(io, &preview_block)
+        from_datastream(ChunkyPNG::Datastream.from_io(io), &preview_block)
       end
 
       alias from_stream from_io
@@ -57,7 +67,7 @@ module ChunkyPNG
       # Decodes the Canvas from a PNG datastream instance.
       # @param [ChunkyPNG::Datastream] ds The datastream to decode.
       # @return [ChunkyPNG::Canvas] The canvas decoded from the PNG datastream.
-      def from_datastream(ds)
+      def from_datastream(ds, &preview_block)
         width      = ds.header_chunk.width
         height     = ds.header_chunk.height
         color_mode = ds.header_chunk.color
@@ -78,7 +88,10 @@ module ChunkyPNG
             transparent_color = ds.transparency_chunk.grayscale_entry(depth) if ds.transparency_chunk
         end
 
-        decode_png_pixelstream(ds.imagedata, width, height, color_mode, depth, interlace, decoding_palette, transparent_color)
+        decode_png_pixelstream(
+          ds.imagedata, width, height, color_mode, depth, interlace,
+          decoding_palette, transparent_color, &preview_block
+        )
       end
 
       # Decodes a canvas from a PNG encoded pixelstream, using a given width, height,
@@ -92,17 +105,46 @@ module ChunkyPNG
       # @param [ChunkyPNG::Palette] decoding_palette The palette to use to decode colors.
       # @param [Integer] transparent_color The color that should be considered fully transparent.
       # @return [ChunkyPNG::Canvas] The decoded Canvas instance.
-      def decode_png_pixelstream(stream, width, height, color_mode, depth, interlace, decoding_palette, transparent_color)
+      def decode_png_pixelstream(
+        stream, width, height, color_mode, depth, interlace,
+        decoding_palette, transparent_color, &preview_block
+      )
         raise ChunkyPNG::ExpectationFailed, "This palette is not suitable for decoding!" if decoding_palette && !decoding_palette.can_decode?
 
+        adam7_block = if preview_block && interlace == ChunkyPNG::INTERLACING_ADAM7
+          build_adam7_preview_block(preview_block, transparent_color)
+        end
+
         image = case interlace
-          when ChunkyPNG::INTERLACING_NONE  then decode_png_without_interlacing(stream, width, height, color_mode, depth, decoding_palette)
-          when ChunkyPNG::INTERLACING_ADAM7 then decode_png_with_adam7_interlacing(stream, width, height, color_mode, depth, decoding_palette)
-          else raise ChunkyPNG::NotSupported, "Don't know how the handle interlacing method #{interlace}!"
+          when ChunkyPNG::INTERLACING_NONE
+            decode_png_without_interlacing(stream, width, height, color_mode, depth, decoding_palette)
+          when ChunkyPNG::INTERLACING_ADAM7
+            decode_png_with_adam7_interlacing(
+              stream, width, height, color_mode, depth, decoding_palette, &adam7_block
+            )
+          else
+            raise ChunkyPNG::NotSupported, "Don't know how the handle interlacing method #{interlace}!"
         end
 
         image.pixels.map! { |c| c == transparent_color ? ChunkyPNG::Color::TRANSPARENT : c } if transparent_color
         image
+      end
+
+      # Applies PNG tRNS replacement to each published Adam7 snapshot before
+      # handing it to the preview consumer. The final canvas is transformed
+      # separately by #decode_png_pixelstream, so snapshot and final pixels use
+      # the same color semantics.
+      def build_adam7_preview_block(preview_block, transparent_color)
+        if transparent_color
+          lambda do |pass, snapshot, coverage|
+            snapshot.pixels.map! do |color|
+              color == transparent_color ? ChunkyPNG::Color::TRANSPARENT : color
+            end
+            preview_block.call(pass, snapshot, coverage)
+          end
+        else
+          lambda { |pass, snapshot, coverage| preview_block.call(pass, snapshot, coverage) }
+        end
       end
 
       protected
@@ -129,16 +171,50 @@ module ChunkyPNG
       # @param depth (see ChunkyPNG::Canvas::PNGDecoding#decode_png_pixelstream)
       # @param [ChunkyPNG::Palette] decoding_palette The palette to use to decode colors.
       # @return (see ChunkyPNG::Canvas::PNGDecoding#decode_png_pixelstream)
-      def decode_png_with_adam7_interlacing(stream, width, height, color_mode, depth, decoding_palette)
+      # @yield [pass, snapshot, coverage] Called after a complete pass has been merged.
+      def decode_png_with_adam7_interlacing(stream, width, height, color_mode, depth, decoding_palette, &snapshot_block)
         canvas = new(width, height)
         start_pos = 0
+        cumulative_pixel_count = 0
+        # The truecolor scanline unpacker adds a temporary padding byte to the
+        # mutable stream while decoding a pass. Length checks for later passes
+        # must therefore use the stream size before this decoding loop, not the
+        # size after earlier passes appended padding.
+        original_stream_bytesize = stream.bytesize
         for pass in 0...7
           sm_width, sm_height = adam7_pass_size(pass, width, height)
+          pass_bytesize = ChunkyPNG::Color.pass_bytesize(color_mode, depth, sm_width, sm_height)
+          available_bytes = original_stream_bytesize - start_pos
+          validate_adam7_pass_stream_length!(available_bytes, pass_bytesize, pass)
+
           sm = decode_png_image_pass(stream, sm_width, sm_height, color_mode, depth, start_pos, decoding_palette)
           adam7_merge_pass(pass, canvas, sm)
-          start_pos += ChunkyPNG::Color.pass_bytesize(color_mode, depth, sm_width, sm_height)
+
+          coverage = adam7_pass_coverage(pass, width, height)
+          cumulative_pixel_count += coverage[:pixel_count]
+          coverage[:cumulative_pixel_count] = cumulative_pixel_count
+
+          if snapshot_block
+            # Publish a private copy. Continuing to merge later passes into
+            # +canvas+ must not change a snapshot already handed to a preview.
+            snapshot = canvas.dup
+            snapshot_block.call(pass, snapshot, coverage)
+          end
+
+          start_pos += pass_bytesize
         end
         canvas
+      end
+
+      # Ensures that one complete Adam7 pass is available before any of its
+      # scanlines are decoded or merged. A short read therefore cannot leave a
+      # partially populated pass visible in a published snapshot.
+      def validate_adam7_pass_stream_length!(available_bytes, pass_bytesize, pass)
+        return if available_bytes >= pass_bytesize
+
+        raise ChunkyPNG::ExpectationFailed,
+          "Invalid Adam7 pass #{pass} stream length: expected #{pass_bytesize} bytes, " \
+          "got #{available_bytes} available from the pass offset."
       end
 
       # Extract 4 consecutive bits from a byte.

@@ -56,6 +56,58 @@ module ChunkyPNG
         end
       end
 
+      # Returns the geometric coverage of one Adam7 pass in the full-size
+      # image.
+      #
+      # The pass pixels are stored on a regular lattice. The offsets and steps
+      # describe that lattice exactly, while +min_*+ and +max_*+ are the bounds
+      # of the coordinates owned by the pass.
+      #
+      # @param [Integer] pass The pass number, should be in 0..6.
+      # @param [Integer] original_width The width of the original image.
+      # @param [Integer] original_height The height of the original image.
+      # @return [Hash{Symbol=>Integer, nil}] Coverage metadata for the pass.
+      def adam7_pass_coverage(pass, original_width, original_height)
+        pass_width, pass_height = adam7_pass_size(pass, original_width, original_height)
+        x_shift, x_offset, y_shift, y_offset = adam7_multiplier_offset(pass)
+        x_step = 1 << x_shift
+        y_step = 1 << y_shift
+
+        {
+          pass: pass,
+          pass_width: pass_width,
+          pass_height: pass_height,
+          x_offset: x_offset,
+          y_offset: y_offset,
+          x_step: x_step,
+          y_step: y_step,
+          min_x: pass_width.positive? ? x_offset : nil,
+          min_y: pass_height.positive? ? y_offset : nil,
+          max_x: pass_width.positive? ? x_offset + ((pass_width - 1) * x_step) : nil,
+          max_y: pass_height.positive? ? y_offset + ((pass_height - 1) * y_step) : nil,
+          pixel_count: pass_width * pass_height,
+        }
+      end
+
+      # Iterates over the full-image coordinates owned by one Adam7 pass.
+      #
+      # @param [Integer] pass The pass number, should be in 0..6.
+      # @param [Integer] original_width The width of the original image.
+      # @param [Integer] original_height The height of the original image.
+      # @yield [x, y] The full-image coordinate of a pixel in the pass.
+      # @return [Enumerator] An enumerator when no block is given.
+      def adam7_pass_coordinates(pass, original_width, original_height)
+        coverage = adam7_pass_coverage(pass, original_width, original_height)
+        return enum_for(:adam7_pass_coordinates, pass, original_width, original_height) unless block_given?
+        return if coverage[:pixel_count].zero?
+
+        coverage[:y_offset].step(coverage[:max_y], coverage[:y_step]) do |y|
+          coverage[:x_offset].step(coverage[:max_x], coverage[:x_step]) do |x|
+            yield(x, y)
+          end
+        end
+      end
+
       # Extracts a pass from a complete image
       # @param [Integer] pass The pass number, should be in 0..6.
       # @param [ChunkyPNG::Canvas] canvas The image that is being deconstructed.

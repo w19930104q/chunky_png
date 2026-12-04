@@ -70,8 +70,9 @@ module ChunkyPNG
     # from the datastream.
     #
     # @param [ChunkyPNG::Datastream] ds The datastream to read from.
-    def self.from_datastream(ds)
-      image = super(ds)
+    # @yield [pass, snapshot, coverage] Optional Adam7 pass snapshots.
+    def self.from_datastream(ds, &preview_block)
+      image = super(ds, &preview_block)
       image.metadata = ds.metadata
       image
     end

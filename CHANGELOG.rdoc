@@ -7,6 +7,12 @@ The file documents the changes to this library over the different versions.
 
 === Unreleased changes
 
+- Add Adam7 pass snapshot callbacks to <tt>ChunkyPNG::Canvas.from_blob</tt>,
+  <tt>from_file</tt>, <tt>from_io</tt> and <tt>from_datastream</tt>. The block
+  receives each complete pass number, an independent full-size consistent
+  snapshot and coverage metadata. Incomplete passes are rejected before a
+  snapshot is published, and final decoded pixels remain unchanged.
+
 === 1.4.0 - 2020-12-28
 
 - Add compatibility for Ruby 3.0. 
