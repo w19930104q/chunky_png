@@ -290,6 +290,111 @@ module ChunkyPNG
       end
     end
 
+    # The animation control (acTL) chunk marks a PNG stream as an Animated PNG
+    # and stores the total number of frames and the number of play repetitions.
+    #
+    # A +num_plays+ value of zero means that the animation loops indefinitely.
+    #
+    # @see https://wiki.mozilla.org/APNG_Specification#%60acTL%60:_The_Animation_Control_Chunk
+    class AnimationControl < Base
+      attr_accessor :num_frames, :num_plays
+
+      def initialize(attributes = {})
+        super("acTL", attributes)
+        @num_frames ||= 1
+        @num_plays ||= 0
+      end
+
+      def self.read(_type, content)
+        num_frames, num_plays = content.unpack("N2")
+        new(num_frames: num_frames, num_plays: num_plays)
+      end
+
+      def content
+        [num_frames, num_plays].pack("N2")
+      end
+    end
+
+    # The frame control (fcTL) chunk describes the region, timing, disposal
+    # operation and blending operation for one APNG frame.
+    #
+    # @see https://wiki.mozilla.org/APNG_Specification#%60fcTL%60:_The_Frame_Control_Chunk
+    class FrameControl < Base
+      attr_accessor :sequence_number, :width, :height, :x_offset, :y_offset,
+                    :delay_num, :delay_den, :dispose_op, :blend_op
+
+      def initialize(attributes = {})
+        super("fcTL", attributes)
+        @sequence_number ||= 0
+        @width           ||= 1
+        @height          ||= 1
+        @x_offset        ||= 0
+        @y_offset        ||= 0
+        # Use nil? defaults so legal zero delay numerators/denominators survive.
+        @delay_num       = 1 if @delay_num.nil?
+        @delay_den       = 100 if @delay_den.nil?
+        # 0 is APNG_DISPOSE_OP_NONE and APNG_BLEND_OP_SOURCE. Keeping these
+        # literals here also allows chunk parsing before the Animation class
+        # is loaded.
+        @dispose_op      ||= 0
+        @blend_op        ||= 0
+      end
+
+      def self.read(_type, content)
+        fields = content.unpack("N5nnCC")
+        new(
+          sequence_number: fields[0],
+          width: fields[1],
+          height: fields[2],
+          x_offset: fields[3],
+          y_offset: fields[4],
+          delay_num: fields[5],
+          delay_den: fields[6],
+          dispose_op: fields[7],
+          blend_op: fields[8]
+        )
+      end
+
+      def content
+        [
+          sequence_number, width, height, x_offset, y_offset,
+          delay_num, delay_den, dispose_op, blend_op
+        ].pack("N5nnCC")
+      end
+    end
+
+    # The frame data (fdAT) chunk stores one compressed frame pixel stream.
+    # Its payload is the same filtered PNG pixel data as an IDAT chunk,
+    # preceded by the shared APNG sequence number.
+    class FrameData < Base
+      attr_accessor :sequence_number, :frame_data
+
+      def initialize(attributes = {})
+        super("fdAT", attributes)
+        @sequence_number ||= 0
+        @frame_data      ||= "".b
+      end
+
+      def self.read(_type, content)
+        sequence_number = content[0...4].unpack("N").first
+        frame_data = content[4..-1]
+        new(sequence_number: sequence_number, frame_data: frame_data)
+      end
+
+      # Combines the compressed payloads of all fdAT chunks for one frame.
+      def self.combine_chunks(frame_data_chunks)
+        zstream = Zlib::Inflate.new
+        frame_data_chunks.each { |chunk| zstream << chunk.frame_data }
+        inflated = zstream.finish
+        zstream.close
+        inflated
+      end
+
+      def content
+        [[sequence_number].pack("N"), frame_data].join
+      end
+    end
+
     # The Text (tEXt) chunk contains keyword/value metadata about the PNG
     # stream. In this chunk, the value is stored uncompressed.
     #
@@ -467,6 +572,9 @@ module ChunkyPNG
       "zTXt" => CompressedText,
       "iTXt" => InternationalText,
       "pHYs" => Physical,
+      "acTL" => AnimationControl,
+      "fcTL" => FrameControl,
+      "fdAT" => FrameData,
     }
   end
 end

@@ -41,10 +41,15 @@ module ChunkyPNG
     # @return [ChunkyPNG::Chunk::Header]
     attr_accessor :end_chunk
 
+    # All chunks in the exact order in which they were read from the stream.
+    # @return [Array<ChunkyPNG::Chunk::Base>]
+    attr_accessor :ordered_chunks
+
     # Initializes a new Datastream instance.
     def initialize
       @other_chunks = []
       @data_chunks  = []
+      @ordered_chunks = []
     end
 
     ##############################################################################
@@ -80,6 +85,7 @@ module ChunkyPNG
         ds = new
         while ds.end_chunk.nil?
           chunk = ChunkyPNG::Chunk.read(io)
+          ds.ordered_chunks << chunk
           case chunk
             when ChunkyPNG::Chunk::Header       then ds.header_chunk = chunk
             when ChunkyPNG::Chunk::Palette      then ds.palette_chunk = chunk

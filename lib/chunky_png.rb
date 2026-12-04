@@ -164,3 +164,8 @@ require "chunky_png/dimension"
 # Canvas / Image classes
 require "chunky_png/canvas"
 require "chunky_png/image"
+
+# Animated PNG support
+require "chunky_png/frame"
+require "chunky_png/animation_datastream"
+require "chunky_png/animation"
